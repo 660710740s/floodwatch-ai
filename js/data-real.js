@@ -81,7 +81,7 @@
     const times = Array.from({ length: N }, (_, t) => new Date(tStart + t * HOUR));
     const slot = ms => Math.round((ms - tStart) / HOUR);
 
-    const level = [], stations = [];
+    const level = [], stations = [], valid = [];
     let release = null;
     graphs.forEach((g, s) => {
       const raw = new Array(N).fill(null), dis = new Array(N).fill(null);
@@ -90,6 +90,7 @@
         if (i >= 0 && i < N) { raw[i] = x.value; dis[i] = x.discharge; }
       }
       const filled = fillGaps(raw);
+      valid.push(raw.map(v => v != null));
       if (!filled) throw new Error(`สถานี ${REAL_STATIONS[s].code} ไม่มีข้อมูล`);
       level.push(filled);
       if (REAL_STATIONS[s].id === RELEASE_STATION) release = fillGaps(dis);
@@ -109,7 +110,7 @@
     });
 
     return {
-      stations, times, rain, release, level, N,
+      stations, times, rain, release, level, valid, N,
       tide: new Float64Array(N + 96), hasTide: false, simulated: false,
       source: {
         name: 'ข้อมูลจริง',
@@ -119,7 +120,24 @@
     };
   }
 
-  const api = { loadReal, REAL_STATIONS };
+  // แปลงไฟล์เหตุการณ์ในอดีต (data/event-*.js) เป็นโครงสร้างเดียวกับข้อมูลสด
+  function fromEvent(ev) {
+    const times = Array.from({ length: ev.N }, (_, t) => new Date(ev.start + t * HOUR));
+    const stations = ev.stations.map((e, s) => {
+      const meta = REAL_STATIONS.find(x => x.code === e.code) || REAL_STATIONS[s];
+      const filled = fillGaps(e.level);
+      return { ...meta, bank: e.bank, ground: e.ground != null ? e.ground : Math.min(...filled) - 1 };
+    });
+    const level = ev.stations.map(e => fillGaps(e.level));
+    const valid = ev.stations.map(e => e.level.map(v => v != null));
+    const relSt = ev.stations.find(e => e.code === 'C.13');
+    const release = (relSt && fillGaps(relSt.discharge)) || new Float64Array(ev.N);
+    const rain = ev.stations.map(e => Float64Array.from(e.rain));
+    return { stations, times, rain, release, level, valid, N: ev.N, tide: new Float64Array(ev.N + 96), hasTide: false,
+      simulated: false, replay: true, source: { name: 'ข้อมูลย้อนหลัง', note: ev.source, fetchedAt: new Date(ev.builtAt) } };
+  }
+
+  const api = { loadReal, fromEvent, REAL_STATIONS };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.FloodData = api;
 })(this);

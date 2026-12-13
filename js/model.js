@@ -146,6 +146,11 @@
     return M.map((r, i) => r[n] / r[i]);
   }
 
+  // แยกออกมา เพื่อไม่ให้โมเดลถือข้อมูลที่ใช้เรียนค้างไว้ในหน่วยความจำ
+  function makePredict(w, mu, sd, ym) {
+    return x => ym + x.reduce((s, v, j) => s + w[j] * (v - mu[j]) / sd[j], 0);
+  }
+
   // Ridge regression บนข้อมูลที่ปรับมาตรฐานแล้ว
   function ridgeFit(X, y, lambda, wts) {
     wts = wts || X.map(() => 1);
@@ -162,8 +167,7 @@
     }));
     const b = Array.from({ length: p }, (_, i) => { let s = 0; Z.forEach((r, k) => s += wts[k] * r[i] * (y[k] - ym)); return s; });
     const w = solve(A, b);
-    const predict = x => ym + x.reduce((s, v, j) => s + w[j] * (v - mu[j]) / sd[j], 0);
-    return { w, mu, sd, ym, predict, active };
+    return { w, mu, sd, ym, active, predict: makePredict(w, mu, sd, ym) };
   }
 
   // ---------- ตัวแปรที่ AI ใช้ (features) ----------
@@ -186,14 +190,15 @@
   function baseRows(d, s) {
     d._rows = d._rows || {};
     if (d._rows[s]) return d._rows[s];
-    const L = d.level[s], rows = new Array(d.N).fill(null);
+    // คำนวณครบทุกชั่วโมงที่มีข้อมูล (แถวที่ t ใช้ข้อมูลถึงเวลา t เท่านั้น จึงใช้ร่วมกันตอนย้อนเวลาได้)
+    const L = d.level[s], NL = L.length, rows = new Array(NL).fill(null);
     const NR = d.rain[0].length;   // รวมฝนพยากรณ์ล่วงหน้า
     const rcAll = new Float64Array(NR);
     for (let t = 0; t < NR; t++) { let r = 0; for (let u = 0; u <= s; u++) r += d.rain[u][t] || 0; rcAll[t] = r / (s + 1); }
     const cum = new Float64Array(NR + 1);
     for (let t = 0; t < NR; t++) cum[t + 1] = cum[t] + rcAll[t];
     rows.cum = cum;
-    for (let t = 72; t < d.N; t++) {
+    for (let t = 72; t < NL; t++) {
       const up = s > 0 ? d.level[s - 1][t] - d.level[s - 1][t - 24] : 0;
       rows[t] = [L[t], L[t] - L[t - 6], L[t] - L[t - 24], cum[t + 1] - cum[t - 23], cum[t + 1] - cum[t - 71], up,
         d.release[t], d.release[t] - d.release[t - 24]];
@@ -206,7 +211,9 @@
     // รอบรายวัน: ดูว่าเมื่อ k วันก่อน ณ เวลาเดียวกับเป้าหมาย น้ำต่างจากตอนนี้เท่าไร (จับน้ำทะเลหนุน)
     const L = d.level[s], k = Math.ceil(h / 24);
     const cyc24 = L[t + h - 24 * k] - L[t], cyc25 = L[Math.max(0, t + h - 25 * k)] - L[t];
-    return [...rows[t], d.tide[t + h] - d.tide[t], c[end + 1] - c[t + 1], cyc24, cyc25];
+    // d.noRainForecast = ไม่ใช้ฝนในอนาคตเลย (ใช้ตอนย้อนดูเหตุการณ์ เพราะไม่มีฝนพยากรณ์ของวันนั้นเก็บไว้)
+    const rainNext = d.noRainForecast ? 0 : c[end + 1] - c[t + 1];
+    return [...rows[t], d.tide[t + h] - d.tide[t], rainNext, cyc24, cyc25];
   }
 
   // ---------- 2) เทรนโมเดลพยากรณ์ 1..H ชั่วโมงล่วงหน้า ----------
@@ -214,15 +221,27 @@
   // ให้น้ำหนักข้อมูลล่าสุดมากกว่า (ครึ่งชีวิต 14 วัน) เพื่อให้ AI ตามทันฤดูกาลที่เปลี่ยน
   const HALF_LIFE = 14 * 24;
   const recency = n => Array.from({ length: n }, (_, i) => Math.pow(0.5, (n - 1 - i) / HALF_LIFE));
-  function trainForecast(d, s, H) {
-    H = H || 72;
+  // opts.light = เทรนแบบเร็ว (ไม่แบ่งชุดทดสอบ) ใช้ตอนย้อนดูเหตุการณ์ที่ต้องเทรนหลายรอบ
+  function trainForecast(d, s, H, opts) {
+    H = H || 72; opts = opts || {};
+    const ok = d.valid ? d.valid[s] : null;   // ข้ามชั่วโมงที่ไม่มีค่าวัดจริง (ค่าที่เติมเอง)
     const start = 72, models = [];
     const evalH = [6, 24, 48, 72];
     const metrics = {};
     const HS = [1]; for (let h = 3; h <= H; h += 3) HS.push(h);   // 1, 3, 6, ... 72 ชม.
     for (const h of HS) {
       const X = [], y = [];
-      for (let t = start; t + h < d.N; t++) { X.push(featureRow(d, s, t, h)); y.push(d.level[s][t + h] - d.level[s][t]); }
+      for (let t = start; t + h < d.N; t++) {
+        if (ok && (!ok[t] || !ok[t + h])) continue;
+        X.push(featureRow(d, s, t, h)); y.push(d.level[s][t + h] - d.level[s][t]);
+      }
+      if (opts.light) {
+        const m = ridgeFit(X, y, 1, recency(X.length));
+        const c = Math.floor(X.length * 0.8);
+        const rmse = Math.sqrt(mean(X.slice(c).map((x, i) => (m.predict(x) - y[c + i]) ** 2)));
+        models.push({ h, m, rmse, alpha: 1 });
+        continue;
+      }
       // แบ่งตามลำดับเวลา (ไม่สลับ): เรียน 60% → ปรับจูน 20% → ทดสอบ 20%
       const c1 = Math.floor(X.length * 0.6), c2 = Math.floor(X.length * 0.8);
       // (ก) ปรับจูน: ควรเชื่อ AI แค่ไหน (alpha 0–1) เทียบกับ "น้ำจะเท่าเดิม"
@@ -250,12 +269,22 @@
       const m = ridgeFit(X, y, 1, recency(X.length));
       models.push({ h, m, rmse, alpha: alphaNow });
     }
-    const tNow = d.N - 1;
-    const forecast = models.map(({ h, m, rmse, alpha }) => {
-      const v = d.level[s][tNow] + alpha * m.predict(featureRow(d, s, tNow, h));
-      return { h, time: new Date(d.times[tNow].getTime() + h * 3600e3), value: v, lo: v - 1.96 * rmse, hi: v + 1.96 * rmse };
+    const fc = { models, metrics };
+    fc.forecast = forecastAt(d, s, fc, d.N - 1);
+    return fc;
+  }
+
+  // พยากรณ์จากเวลา T ด้วยโมเดลที่เทรนไว้แล้ว (ใช้ข้อมูลถึงเวลา T เท่านั้น)
+  function forecastAt(d, s, fc, T) {
+    return fc.models.map(({ h, m, rmse, alpha }) => {
+      const v = d.level[s][T] + alpha * m.predict(featureRow(d, s, T, h));
+      return { h, time: new Date(d.times[T].getTime() + h * 3600e3), value: v, lo: v - 1.96 * rmse, hi: v + 1.96 * rmse };
     });
-    return { models, forecast, metrics };
+  }
+
+  // มุมมองข้อมูล "ณ เวลา T": AI จะเห็นข้อมูลถึงชั่วโมงที่ T เท่านั้น (ใช้ตอนย้อนดูเหตุการณ์)
+  function viewUntil(d, T) {
+    return { ...d, N: T + 1 };
   }
 
   // ---------- 3) วิเคราะห์ปัจจัย ----------
@@ -286,7 +315,7 @@
     return { contrib, lags, best, change7, rain7, rel7, rainNext72 };
   }
 
-  const api = { STATIONS, STATUS, FEATURES, statusOf, simulate, trainForecast, analyze, sumRange };
+  const api = { STATIONS, STATUS, FEATURES, statusOf, simulate, trainForecast, forecastAt, viewUntil, analyze, sumRange };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.FloodModel = api;
 })(this);

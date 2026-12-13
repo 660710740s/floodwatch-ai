@@ -23,6 +23,9 @@
   <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/></symbol>
   <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></symbol>
   <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5"/><path d="M4 19h16"/></symbol>
+  <symbol id="i-replay" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.3-5.7"/><path d="M4 4v4h4"/><path d="M12 8v4l3 2"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z" fill="currentColor"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="3"/></symbol>
   <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
 </svg>
 
@@ -47,6 +50,7 @@
       <a href="#forecast" data-page="forecast"><svg><use href="#i-ai"/></svg><span>AI พยากรณ์</span></a>
       <a href="#map" data-page="map"><svg><use href="#i-map"/></svg><span>แผนที่เสี่ยงภัย</span></a>
       <a href="#analysis" data-page="analysis"><svg><use href="#i-analysis"/></svg><span>วิเคราะห์ปัจจัย</span></a>
+      <a href="#replay" data-page="replay" id="nav-replay"><svg><use href="#i-replay"/></svg><span>ย้อนเหตุการณ์</span></a>
     </nav>
     <div class="side-foot">
       <div class="side-label">แหล่งข้อมูล</div>
@@ -194,6 +198,40 @@
           </div>
         </div>
       </section>
+
+      <!-- ================= 6) REPLAY ================= -->
+      <section class="page" id="page-replay" data-title="ย้อนดูเหตุการณ์น้ำท่วมจริง">
+        <div class="replay-intro card">
+          <div>
+            <h3 id="rp-title"></h3>
+            <p class="hint block" style="margin:4px 0 0">เลื่อนเวลากลับไปในอดีต แล้วดูว่า AI ทายอะไรไว้ ณ เวลานั้น เทียบกับสิ่งที่เกิดขึ้นจริง
+              · AI เห็นเฉพาะข้อมูลก่อนเวลาที่เลือก และเรียนรู้ใหม่ทุกเที่ยงคืนเหมือนระบบที่ใช้งานจริง</p>
+          </div>
+        </div>
+        <div class="toolbar">
+          <select id="rp-station" aria-label="เลือกสถานี"></select>
+          <div class="seg" id="rp-scn" title="ข้อมูลฝนล่วงหน้าที่ AI ได้ใช้">
+            <button data-v="norain" class="on">ไม่รู้ฝนล่วงหน้า</button><button data-v="rain">รู้ฝนล่วงหน้าแม่นยำ</button>
+          </div>
+        </div>
+        <div class="card player">
+          <button class="btn play" id="rp-play" aria-label="เล่น"><svg><use href="#i-play"/></svg></button>
+          <div class="slider-wrap">
+            <div class="slider-time" id="rp-time"></div>
+            <input type="range" id="rp-slider" aria-label="เลื่อนเวลา">
+            <div class="slider-marks" id="rp-marks"></div>
+          </div>
+        </div>
+        <div class="kpis" id="rp-stats"></div>
+        <div class="card">
+          <div class="card-head"><h3>สิ่งที่ AI เห็น ณ เวลานั้น</h3><span class="hint" id="rp-note"></span></div>
+          <div class="chart tall"><canvas id="rp-chart"></canvas></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3>ผลการย้อนทดสอบทั้งเหตุการณ์</h3><span class="hint">เทียบ AI กับวิธีง่าย ๆ คือ "ลากเส้นแนวโน้ม 24 ชม.ล่าสุดต่อไป"</span></div>
+          <div id="rp-summary"></div>
+        </div>
+      </section>
     </main>
 
     <footer class="foot">
@@ -207,6 +245,8 @@
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <script src="js/model.js"></script>
 <script src="js/data-real.js"></script>
+<script src="js/replay.js"></script>
+<script src="data/event-2569.js"></script>
 <script src="js/app.js"></script>
 </body>
 </html>

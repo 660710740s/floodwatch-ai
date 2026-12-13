@@ -92,6 +92,7 @@ function wire() {
   segment('map-when', () => renderMap());
   $('csv-btn').onclick = downloadCSV;
   setupNotify();
+  wireReplay();
   window.addEventListener('hashchange', render);
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', render);
   setInterval(renderLive, 60e3);
@@ -128,7 +129,7 @@ function renderLive() {
 
 function render() {
   const page = (location.hash || '#dashboard').slice(1);
-  const valid = ['dashboard', 'level', 'forecast', 'map', 'analysis'].includes(page) ? page : 'dashboard';
+  const valid = ['dashboard', 'level', 'forecast', 'map', 'analysis', 'replay'].includes(page) && (page !== 'replay' || EV) ? page : 'dashboard';
   document.querySelectorAll('.page').forEach(p => p.classList.toggle('active', p.id === 'page-' + valid));
   document.querySelectorAll('nav a').forEach(a => a.classList.toggle('active', a.dataset.page === valid));
   $('page-title').textContent = $('page-' + valid).dataset.title;
@@ -138,7 +139,8 @@ function render() {
     sel.innerHTML = D.stations.map((st, i) => `<option value="${i}">สถานี${esc(stName(st))}</option>`).join('');
     sel.value = current;
   });
-  ({ dashboard: renderDashboard, level: renderLevel, forecast: renderForecast, map: renderMap, analysis: renderAnalysis })[valid]();
+  if (valid !== 'replay') stopPlay();
+  ({ dashboard: renderDashboard, level: renderLevel, forecast: renderForecast, map: renderMap, analysis: renderAnalysis, replay: renderReplay })[valid]();
 }
 
 // =================== ตัวช่วย ===================
@@ -547,6 +549,177 @@ function renderAnalysis() {
       },
     }),
   });
+}
+
+// =================== 6) ย้อนเหตุการณ์ ===================
+const EV = (window.FLOOD_EVENTS || [])[0] || null;
+if (!EV) document.getElementById('nav-replay').hidden = true;
+const RPX = {};                       // ข้อมูล + ตัวคำนวณ แยกตามกรณีฝน
+const RPSUM = {};                     // ผลสรุปที่คำนวณแล้ว
+let rpS = null, rpT = null, rpScn = 'norain', rpTimer = null;
+
+function rpData(scn = rpScn) {
+  if (!RPX[scn]) {
+    const d = window.FloodData.fromEvent(EV);
+    if (scn === 'norain') d.noRainForecast = true;
+    RPX[scn] = { d, rp: window.FloodReplay.createReplay(d) };
+  }
+  return RPX[scn];
+}
+const evIdx = ymd => Math.round((new Date(ymd + 'T00:00:00+07:00').getTime() - EV.start) / HOUR);
+const rpRange = () => [evIdx(EV.replayStart), evIdx(EV.replayEnd)];
+const fullDate = d => d.toLocaleString('th-TH', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' }) + ' น.';
+
+function wireReplay() {
+  if (!EV) return;
+  const { d } = rpData();
+  const [from, to] = rpRange();
+  rpS = Math.max(0, d.stations.findIndex(st => st.code === EV.focus));
+  const L = d.level[rpS], bank = d.stations[rpS].bank;
+  let over = from; while (over < to && L[over] < bank) over++;
+  rpT = Math.max(from, over - 72);           // เริ่มที่ 3 วันก่อนน้ำล้นตลิ่ง
+  const sl = $('rp-slider');
+  sl.min = from; sl.max = to; sl.step = 3; sl.value = rpT;
+  sl.oninput = () => { rpT = +sl.value; renderReplay(); };
+  $('rp-station').innerHTML = d.stations.map((st, i) => `<option value="${i}">สถานี${esc(stName(st))}</option>`).join('');
+  $('rp-station').onchange = () => { rpS = +$('rp-station').value; renderReplay(); };
+  $('rp-scn').querySelectorAll('button').forEach(b => b.onclick = () => {
+    $('rp-scn').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+    rpScn = b.dataset.v; renderReplay();
+  });
+  $('rp-play').onclick = () => (rpTimer ? stopPlay() : startPlay());
+}
+function startPlay() {
+  const sl = $('rp-slider');
+  if (+sl.value >= +sl.max) sl.value = sl.min;
+  $('rp-play').innerHTML = '<svg><use href="#i-pause"/></svg>';
+  rpTimer = setInterval(() => {
+    const v = +sl.value + 6;
+    if (v > +sl.max) { stopPlay(); return; }
+    sl.value = v; rpT = v; renderReplay(true);
+  }, 350);
+}
+function stopPlay() {
+  if (!rpTimer) return;
+  clearInterval(rpTimer); rpTimer = null;
+  $('rp-play').innerHTML = '<svg><use href="#i-play"/></svg>';
+}
+
+function renderReplay(fast = false) {
+  if (!EV) return;
+  const { d, rp } = rpData();
+  const s = rpS, st = d.stations[s], T = rpT, L = d.level[s];
+  const [from, to] = rpRange();
+  $('rp-title').textContent = EV.title;
+  $('page-sub').textContent = 'ข้อมูลจริงย้อนหลัง · ' + EV.source;
+  $('rp-station').value = s;
+  $('rp-time').textContent = 'เวลาจำลอง: ' + fullDate(d.times[T]);
+
+  // หมุดบนแถบเลื่อน: วันแรก/วันสุดท้าย และเวลาที่น้ำล้นตลิ่งจริง
+  const pos = i => ((i - from) / (to - from) * 100).toFixed(2) + '%';
+  let over = -1; for (let t = from; t <= to; t++) if (L[t] >= st.bank) { over = t; break; }
+  $('rp-marks').innerHTML = `<span style="left:0;transform:none">${d.times[from].toLocaleDateString('th-TH', { day: 'numeric', month: 'short' })}</span>`
+    + (over > 0 ? `<span class="ev" style="left:${pos(over)}">▲ น้ำล้นตลิ่งจริง ${d.times[over].toLocaleDateString('th-TH', { day: 'numeric', month: 'short' })}</span>` : '')
+    + `<span style="right:0;left:auto;transform:none">${d.times[to].toLocaleDateString('th-TH', { day: 'numeric', month: 'short' })}</span>`;
+
+  const fc = rp.forecastFrom(s, T);
+  const f24 = fc.find(f => f.h === 24), peak = fc.reduce((a, b) => (b.value > a.value ? b : a));
+  const real24 = L[Math.min(T + 24, d.N - 1)], realMax = Math.max(...Array.from(L.slice(T + 1, Math.min(T + 73, d.N))));
+  const aiOver = fc.find(f => f.value >= st.bank);
+  $('rp-stats').innerHTML = [
+    kpi('ระดับน้ำ ณ เวลานั้น', `${fmt(L[T])}<small>ม.รทก.</small>`, `${badge(M.statusOf(L[T], st.bank))} ห่างตลิ่ง ${fmt(st.bank - L[T])} ม.`),
+    kpi('AI ทายอีก 24 ชม.', `${fmt(f24.value)}<small>ม.รทก.</small>`, `จริง ${fmt(real24)} · คลาด ${signed(f24.value - real24)} ม.`),
+    kpi('AI ทายสูงสุดใน 3 วัน', `${fmt(peak.value)}<small>ม.รทก.</small>`, `จริงสูงสุด ${fmt(realMax)} ม.รทก.`),
+    kpi('AI เตือนน้ำล้นตลิ่งไหม', aiOver ? `เตือน<small>อีก ${aiOver.h} ชม.</small>` : 'ไม่เตือน',
+      realMax >= st.bank ? (aiOver ? '✔ ถูก: น้ำล้นจริงใน 3 วัน' : '✖ พลาด: น้ำล้นจริงใน 3 วัน') : (aiOver ? '✖ เตือนผิด: ไม่ล้นใน 3 วัน' : '✔ ถูก: ไม่ล้นใน 3 วัน')),
+  ].join('');
+  $('rp-note').textContent = rpScn === 'rain' ? 'กรณีนี้ AI ได้ใช้ฝนที่ตกจริงแทนฝนพยากรณ์ (เหมือนพยากรณ์ฝนแม่น 100%)' : 'กรณีนี้ AI รู้เฉพาะฝนที่ตกไปแล้ว ไม่รู้ฝนในอนาคต';
+
+  // กราฟ: แกน x = ชั่วโมงนับจากวันแรกของเหตุการณ์
+  const x = i => i - from;
+  const step = 3, past = [], future = [];
+  for (let i = from; i <= to; i += step) (i <= T ? past : future).push({ x: x(i), y: +L[i].toFixed(2) });
+  if (past.length) future.unshift(past.at(-1));
+  const fpts = [{ h: 0, value: L[T], lo: L[T], hi: L[T] }, ...fc];
+  const trend = [0, 6, 12, 24, 48, 72].map(h => ({ x: x(T + h), y: +rp.trendFrom(s, T, h).toFixed(2) }));
+  const allV = Array.from(L.slice(from, to + 1));
+  const lo = Math.min(...allV, ...fc.map(f => f.lo)), hi = Math.max(...allV, st.bank, ...fc.map(f => f.hi));
+  const pad = (hi - lo) * 0.06;
+  const opts = baseOptions({
+    interaction: { mode: 'nearest', axis: 'x', intersect: false },
+    plugins: {
+      ...baseOptions().plugins,
+      legend: { ...baseOptions().plugins.legend, labels: { ...baseOptions().plugins.legend.labels, filter: i => !i.text.includes('(บน)') } },
+      tooltip: { ...baseOptions().plugins.tooltip, filter: i => i.datasetIndex >= 2,
+        callbacks: { title: it => it.length ? tLabel(new Date(EV.start + (from + it[0].parsed.x) * HOUR)) : '',
+          label: c => ` ${c.dataset.label}: ${fmt(c.parsed.y)} ม.รทก.` } },
+    },
+    scales: {
+      x: { type: 'linear', min: 0, max: to - from, grid: { color: c => (c.tick.value === x(T) ? css('--text') : 'transparent') },
+        afterBuildTicks: ax => { ax.ticks = []; for (let h = 0; h <= to - from; h += 24 * 7) ax.ticks.push({ value: h }); ax.ticks.push({ value: x(T) }); },
+        ticks: { maxRotation: 0, autoSkip: false, callback: v => v === x(T) ? '▼ ตอนนี้' : new Date(EV.start + (from + v) * HOUR).toLocaleDateString('th-TH', { day: 'numeric', month: 'short' }) },
+        border: { color: css('--grid') } },
+      y: { ...baseOptions().scales.y, min: +(lo - pad).toFixed(2), max: +(hi + pad).toFixed(2) },
+    },
+  });
+  draw('rp-chart', {
+    type: 'line',
+    data: {
+      datasets: [
+        { label: '95% (บน)', data: fpts.map(f => ({ x: x(T + f.h), y: f.hi })), borderWidth: 0, pointRadius: 0, fill: false },
+        { label: 'ช่วงความเชื่อมั่น 95%', data: fpts.map(f => ({ x: x(T + f.h), y: f.lo })), borderWidth: 0, pointRadius: 0, backgroundColor: css('--band'), fill: '-1', pointStyle: 'rect' },
+        { label: 'ระดับน้ำจริง (ที่ AI เห็น)', data: past, borderColor: css('--series-1'), backgroundColor: css('--series-1'), borderWidth: 2, pointRadius: 0 },
+        { label: 'สิ่งที่เกิดขึ้นจริงหลังจากนั้น', data: future, borderColor: css('--text-2'), backgroundColor: css('--text-2'), borderWidth: 1.5, borderDash: [2, 3], pointRadius: 0 },
+        { label: 'AI พยากรณ์', data: fpts.map(f => ({ x: x(T + f.h), y: +f.value.toFixed(2) })), borderColor: css('--series-2'), backgroundColor: css('--series-2'), borderWidth: 2.5, pointRadius: 0 },
+        { label: 'ลากเส้นแนวโน้ม', data: trend, borderColor: '#8a96a0', backgroundColor: '#8a96a0', borderWidth: 1.5, borderDash: [6, 4], pointRadius: 0 },
+        { label: 'ระดับตลิ่ง', data: [{ x: 0, y: st.bank }, { x: to - from, y: st.bank }], borderColor: css('--st-critical'), borderDash: [6, 4], borderWidth: 1.5, pointRadius: 0, pointStyle: 'line' },
+      ],
+    },
+    options: opts,
+  });
+  if (!fast) renderReplaySummary();
+}
+
+// สรุปทั้งเหตุการณ์: ต้องเทรนโมเดลทุกวัน จึงค่อย ๆ ทำทีละวันเพื่อไม่ให้หน้าเว็บค้าง
+function renderReplaySummary() {
+  const key = rpScn + '|' + rpS, box = $('rp-summary');
+  if (RPSUM[key]) { box.innerHTML = RPSUM[key]; return; }
+  const { d, rp } = rpData(), s = rpS, st = d.stations[s];
+  const [from, to] = rpRange();
+  const days = [];
+  for (let t = Math.max(72, from - 120); t <= to; t += 24) days.push(t);
+  let k = 0;
+  const tick = () => {
+    if ($('rp-summary') !== box || key !== rpScn + '|' + rpS) return; // ผู้ใช้เปลี่ยนสถานี/กรณีระหว่างคำนวณ
+    const end = Math.min(days.length, k + 2);
+    for (; k < end; k++) rp.modelFor(s, days[k]);
+    box.innerHTML = `<div class="empty">กำลังย้อนทดสอบ: AI เรียนรู้ใหม่ทีละวัน ${k}/${days.length} วัน...</div>`;
+    if (k < days.length) { setTimeout(tick, 0); return; }
+    RPSUM[key] = summaryHTML(d, rp, s, st, from, to);
+    if (key === rpScn + '|' + rpS) box.innerHTML = RPSUM[key];
+  };
+  setTimeout(tick, 0);
+}
+
+function summaryHTML(d, rp, s, st, from, to) {
+  const block = (name, thr) => {
+    const lt = rp.leadTime(s, thr, from, to);
+    if (!lt) return `<div><h4>${name}</h4><p class="hint">ไม่เกิดขึ้นที่สถานีนี้ในช่วงเหตุการณ์</p></div>`;
+    const fa = rp.falseAlarms(s, thr, from, to);
+    const startEdge = lt.Te - from < 24;
+    const mx = Math.max(lt.ai, lt.trend, 1);
+    const row = (label, v, cls, f) => `<span>${label}</span><div class="bar ${cls}" style="width:${(v / mx * 100).toFixed(0)}%"></div><b>${v} ชม.</b>
+      <span></span><span class="hint">เตือน ${f.alarms} ครั้ง · ผิด ${f.wrong} ครั้ง</span><span></span>`;
+    return `<div><h4>${name}: เกิดจริง ${tLabel(d.times[lt.Te])} น.</h4>
+      ${startEdge ? '<p class="hint">เกิดตั้งแต่ต้นช่วงข้อมูล จึงวัดเวลาเตือนล่วงหน้าไม่ได้</p>' : ''}
+      <div class="hint" style="margin-bottom:6px">เตือนล่วงหน้าได้ (ต่อเนื่องจนถึงเวลาเกิดจริง)</div>
+      <div class="vs">${row('AI', lt.ai, '', fa.ai)}${row('เส้นแนวโน้ม', lt.trend, 'tr', fa.trend)}</div></div>`;
+  };
+  return `<div class="verdict">${block('น้ำล้นตลิ่ง', st.bank)}${block('ถึงระดับเตือนภัย (ห่างตลิ่ง 75 ซม.)', st.bank - 0.75)}</div>
+    <p class="caveat">"เตือน" = ทายว่าจะถึงระดับนั้นภายใน 72 ชม. (ตรวจทุก 6 ชม.) · "ผิด" = ทายว่าถึงแต่จริง ๆ ไม่ถึงภายใน 84 ชม.
+    · ข้อมูล มิ.ย.–ส.ค. ขาดช่วงกลางคืน AI จึงเรียนเฉพาะชั่วโมงที่มีค่าวัดจริง
+    · ${rpScn === 'rain' ? 'กรณีนี้ใช้ฝนที่ตกจริงแทนฝนพยากรณ์ ผลจึงเป็นกรณีดีที่สุด' : 'กรณีนี้ AI ไม่รู้ฝนในอนาคต ผลจึงเป็นกรณีที่ยากที่สุด'}
+    ระบบที่ใช้ฝนพยากรณ์จริงจะได้ผลอยู่ระหว่าง 2 กรณีนี้</p>`;
 }
 
 // =================== แจ้งเตือน ===================

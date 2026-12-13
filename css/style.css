@@ -321,7 +321,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); height: 28px; marg
   .brand > div { flex: 1; }
   .logo { width: 30px; height: 30px; }
   .menu-btn {
-    display: grid; place-items: center; width: 44px; height: 44px; margin-right: -6px;
+    display: grid; place-items: center; width: 44px; height: 44px; margin-left: -8px; flex: none;
     background: none; border: 0; border-radius: 8px; color: #fff; cursor: pointer;
   }
   .menu-btn:hover, .side.open .menu-btn { background: rgba(255, 255, 255, .08); }

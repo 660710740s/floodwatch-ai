@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FloodWatch AI</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<!-- ไอคอน (ใช้ซ้ำด้วย <use href="#i-...">) -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-logo" viewBox="0 0 32 32"><path d="M16 3c5 6.5 9 11.3 9 16a9 9 0 0 1-18 0c0-4.7 4-9.5 9-16z" fill="currentColor" stroke="none"/><path d="M9.5 20.5c2 1.6 4.2 1.6 6.5 0s4.5-1.6 6.5 0" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round"/></symbol>
+  <symbol id="i-dash" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="1.5"/><rect x="14" y="3" width="7" height="5" rx="1.5"/><rect x="14" y="12" width="7" height="9" rx="1.5"/><rect x="3" y="16" width="7" height="5" rx="1.5"/></symbol>
+  <symbol id="i-level" viewBox="0 0 24 24"><path d="M3 17c2.5-2 4.5-2 6 0s3.5 2 6 0 4.5-2 6 0"/><path d="M3 12c2.5-2 4.5-2 6 0s3.5 2 6 0 4.5-2 6 0"/><path d="M12 3v5"/></symbol>
+  <symbol id="i-ai" viewBox="0 0 24 24"><path d="M3 18l5-6 4 3 4-7"/><path d="M16 8l5 5" stroke-dasharray="2 2.2"/><circle cx="8" cy="12" r="1"/><circle cx="12" cy="15" r="1"/></symbol>
+  <symbol id="i-map" viewBox="0 0 24 24"><path d="M9 4L3 6v14l6-2 6 2 6-2V4l-6 2-6-2z"/><path d="M9 4v14M15 6v14"/></symbol>
+  <symbol id="i-analysis" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/><path d="M7.5 12l2-2.5 2 1.5 2-3"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.7"/><path d="M20 4v5h-5"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24"><path d="M12 4v11M7 10l5 5 5-5"/><path d="M4 19h16"/></symbol>
+  <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+</svg>
+
+<div id="loading" role="status">
+  <div class="load-box">
+    <svg class="load-logo"><use href="#i-logo"/></svg>
+    <div class="load-title">FloodWatch AI</div>
+    <div class="load-bar"><i id="loadbar"></i></div>
+    <div class="load-text" id="loadtext">กำลังเตรียมระบบ...</div>
+  </div>
+</div>
+
+<div class="app">
+  <aside class="side">
+    <div class="brand">
+      <svg class="logo"><use href="#i-logo"/></svg>
+      <div><div class="brand-name">FloodWatch AI</div><div class="brand-sub">ลุ่มน้ำเจ้าพระยา</div></div>
+    </div>
+    <nav id="nav">
+      <a href="#dashboard" data-page="dashboard"><svg><use href="#i-dash"/></svg><span>ภาพรวม</span></a>
+      <a href="#level" data-page="level"><svg><use href="#i-level"/></svg><span>ระดับน้ำ</span></a>
+      <a href="#forecast" data-page="forecast"><svg><use href="#i-ai"/></svg><span>AI พยากรณ์</span></a>
+      <a href="#map" data-page="map"><svg><use href="#i-map"/></svg><span>แผนที่เสี่ยงภัย</span></a>
+      <a href="#analysis" data-page="analysis"><svg><use href="#i-analysis"/></svg><span>วิเคราะห์ปัจจัย</span></a>
+    </nav>
+    <div class="side-foot">
+      <div class="side-label">แหล่งข้อมูล</div>
+      <div class="seg src" id="source-seg"><button data-mode="real">ข้อมูลจริง</button><button data-mode="sim">จำลอง</button></div>
+      <div id="source-note" class="source-note"></div>
+    </div>
+  </aside>
+
+  <div class="main-wrap">
+    <header class="top">
+      <div class="top-title">
+        <h1 id="page-title">ภาพรวมสถานการณ์น้ำ</h1>
+        <div class="top-sub" id="page-sub"></div>
+      </div>
+      <div class="top-actions">
+        <span class="live" id="live"></span>
+        <button class="btn" id="notify-btn" title="แจ้งเตือนบนเครื่องเมื่อมีสถานีเข้าเกณฑ์เตือนภัย"><svg><use href="#i-bell"/></svg><span id="notify-label">แจ้งเตือน</span></button>
+        <button class="btn" id="reload" title="โหลดข้อมูลล่าสุด"><svg><use href="#i-refresh"/></svg><span>อัปเดต</span></button>
+      </div>
+    </header>
+
+    <div id="toasts" class="toasts" aria-live="polite"></div>
+
+    <main>
+      <!-- ================= 1) DASHBOARD ================= -->
+      <section class="page" id="page-dashboard" data-title="ภาพรวมสถานการณ์น้ำ">
+        <div class="hero">
+          <div class="hero-head">
+            <div class="hero-text">
+              <h2 class="headline" id="headline"></h2>
+              <p class="lede" id="lede"></p>
+            </div>
+            <ul class="legend-inline" id="hero-legend"></ul>
+          </div>
+          <div class="river-scroll"><div class="river" id="river"></div></div>
+        </div>
+
+        <div class="kpis" id="dash-stats"></div>
+
+        <div class="grid g-2-1">
+          <div class="card">
+            <div class="card-head"><h3>ระยะห่างจากตลิ่ง 7 วันล่าสุด</h3><span class="hint">ต่ำกว่า 0 = น้ำล้นตลิ่ง</span></div>
+            <div class="chart"><canvas id="dash-chart"></canvas></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>สถานะรายสถานี</h3><span class="hint">คลิกเพื่อดูรายละเอียด</span></div>
+            <div class="tbl"><table id="dash-table" class="compact"></table></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 2) WATER LEVEL ================= -->
+      <section class="page" id="page-level" data-title="ระดับน้ำ">
+        <div class="toolbar">
+          <select class="station-select" id="level-station" aria-label="เลือกสถานี"></select>
+          <div class="seg" id="level-range">
+            <button data-h="24">24 ชม.</button><button data-h="168" class="on">7 วัน</button>
+            <button data-h="720">30 วัน</button><button data-h="9999">ทั้งหมด</button>
+          </div>
+          <button class="btn" id="csv-btn"><svg><use href="#i-download"/></svg><span>ดาวน์โหลด CSV</span></button>
+        </div>
+        <div class="kpis" id="level-stats"></div>
+        <div class="card">
+          <div class="card-head"><h3>ระดับน้ำ (ม.รทก.)</h3><span class="hint" id="level-note"></span></div>
+          <div class="chart tall"><canvas id="level-chart"></canvas></div>
+          <details><summary>ดูข้อมูลเป็นตาราง</summary><div class="tbl scroll-y"><table id="level-table"></table></div></details>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3>ปริมาณฝนรายชั่วโมง (มม.)</h3><span class="hint" id="rain-note"></span></div>
+          <div class="chart sm"><canvas id="rain-chart"></canvas></div>
+        </div>
+      </section>
+
+      <!-- ================= 3) AI FORECAST ================= -->
+      <section class="page" id="page-forecast" data-title="AI พยากรณ์ระดับน้ำ">
+        <div class="toolbar"><select class="station-select" id="fc-station" aria-label="เลือกสถานี"></select></div>
+        <div class="kpis" id="fc-stats"></div>
+        <div class="card">
+          <div class="card-head"><h3>ย้อนหลัง 3 วัน และพยากรณ์ 3 วันข้างหน้า</h3><span class="hint" id="fc-note"></span></div>
+          <div class="chart tall"><canvas id="fc-chart"></canvas></div>
+        </div>
+        <div class="grid g-2">
+          <div class="card">
+            <div class="card-head"><h3>ตารางพยากรณ์</h3></div>
+            <div class="tbl"><table id="fc-table"></table></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>ความแม่นยำจากการทดสอบ</h3></div>
+            <p class="hint block">ทดสอบกับข้อมูล 20% ล่าสุดที่ AI ไม่เคยเห็น เทียบกับการเดาว่า "น้ำจะเท่าเดิม" · "ใช้ AI" คือสัดส่วนที่ระบบเชื่อ AI ส่วนที่เหลือยึดระดับปัจจุบัน</p>
+            <div class="tbl"><table id="fc-metrics"></table></div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3>ผลงาน AI ย้อนหลัง</h3><span class="hint">สิ่งที่ AI เคยทายไว้ เทียบกับระดับน้ำที่เกิดขึ้นจริง</span></div>
+          <div id="fc-history"></div>
+        </div>
+        <details class="card method"><summary>วิธีการของโมเดล</summary>
+          <p>ใช้ <b>Ridge Regression</b> แยกหนึ่งโมเดลต่อหนึ่งช่วงเวลาล่วงหน้า (1, 3, 6 … 72 ชม.) ทายว่าน้ำจะเปลี่ยนไปกี่เมตรจากระดับปัจจุบัน
+          ตัวแปร: ระดับน้ำปัจจุบัน แนวโน้ม 6/24 ชม. ฝนสะสม 24/72 ชม. ฝนพยากรณ์ในช่วงที่ทำนาย น้ำจากสถานีต้นน้ำ น้ำปล่อยจากเขื่อนเจ้าพระยา และรอบน้ำขึ้นลงรายวัน (ผลน้ำทะเลหนุน)</p>
+          <p>ให้น้ำหนักข้อมูลล่าสุดมากกว่า (ครึ่งชีวิต 14 วัน) แบ่งข้อมูลตามเวลา เรียน 60% → ปรับจูน 20% → ทดสอบ 20% ช่วงความเชื่อมั่น 95% คำนวณจากความคลาดเคลื่อนในชุดทดสอบ</p>
+        </details>
+      </section>
+
+      <!-- ================= 4) FLOOD RISK MAP ================= -->
+      <section class="page" id="page-map" data-title="แผนที่พื้นที่เสี่ยงน้ำท่วม">
+        <div class="toolbar">
+          <div class="seg" id="map-when">
+            <button data-h="0" class="on">ตอนนี้</button><button data-h="24">อีก 24 ชม.</button>
+            <button data-h="48">อีก 48 ชม.</button><button data-h="72">อีก 72 ชม.</button>
+          </div>
+        </div>
+        <div class="map-wrap">
+          <div class="card flush"><div id="map"></div></div>
+          <div class="map-side">
+            <div class="card">
+              <div class="card-head"><h3>ระดับความเสี่ยง</h3></div>
+              <p class="hint block">วัดจากระยะห่างระหว่างผิวน้ำกับตลิ่ง · วงกลมใหญ่ = พื้นที่รอบสถานีที่เสี่ยงมาก</p>
+              <ul class="legend-list" id="map-legend"></ul>
+            </div>
+            <div class="card">
+              <div class="card-head"><h3>เรียงจากเสี่ยงมากไปน้อย</h3></div>
+              <div class="tbl"><table id="map-list" class="compact"></table></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ================= 5) ANALYSIS ================= -->
+      <section class="page" id="page-analysis" data-title="วิเคราะห์ปัจจัยที่ทำให้น้ำขึ้น">
+        <div class="toolbar"><select class="station-select" id="an-station" aria-label="เลือกสถานี"></select></div>
+        <div class="card">
+          <div class="card-head"><h3>สรุปผลการวิเคราะห์</h3></div>
+          <ul class="insights" id="an-insights"></ul>
+        </div>
+        <div class="grid g-2">
+          <div class="card">
+            <div class="card-head"><h3>ปัจจัยต่อระดับน้ำใน 24 ชม.ข้างหน้า</h3></div>
+            <p class="hint block">แท่งขวา (แดง) ดันน้ำขึ้น · แท่งซ้าย (น้ำเงิน) ทำให้น้ำลง · หน่วยเมตร</p>
+            <div class="chart tall"><canvas id="an-contrib"></canvas></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>ฝนตกแล้ว น้ำขึ้นหลังจากนั้นกี่ชั่วโมง</h3></div>
+            <p class="hint block">ความสัมพันธ์ระหว่างฝนสะสม 24 ชม. กับการเพิ่มขึ้นของระดับน้ำในอีก X ชม. ต่อมา</p>
+            <div class="chart tall"><canvas id="an-lag"></canvas></div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="foot">
+      FloodWatch AI · ระดับน้ำ: ThaiWater (สสน.) / กรมชลประทาน · ฝน: Open-Meteo · แผนที่: © OpenStreetMap contributors
+      · ผลพยากรณ์เป็นการประมาณการเพื่อการศึกษา ไม่ใช่ประกาศเตือนภัยทางการ
+    </footer>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="js/model.js"></script>
+<script src="js/data-real.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>

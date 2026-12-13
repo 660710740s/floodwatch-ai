@@ -94,6 +94,7 @@ function wire() {
   $('csv-btn').onclick = downloadCSV;
   setupNotify();
   wireReplay();
+  setupMenu();
   window.addEventListener('hashchange', render);
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', render);
   setInterval(renderLive, 60e3);
@@ -845,6 +846,21 @@ function checkAlerts() {
 }
 
 const notifyOn = () => 'Notification' in window && Notification.permission === 'granted' && localStorage.getItem(NOTIFY_KEY) !== 'off';
+// เมนูแฮมเบอร์เกอร์บนมือถือ: กดเปิด/ปิด, เลือกหน้าแล้วปิดเอง, แตะนอกเมนูหรือกด Esc ก็ปิด
+function setupMenu() {
+  const side = document.querySelector('.side'), btn = $('menu-btn');
+  const set = open => {
+    side.classList.toggle('open', open);
+    btn.setAttribute('aria-expanded', open);
+    btn.setAttribute('aria-label', open ? 'ปิดเมนู' : 'เปิดเมนู');
+    btn.querySelector('use').setAttribute('href', open ? '#i-close' : '#i-menu');
+  };
+  btn.onclick = () => set(!side.classList.contains('open'));
+  document.querySelectorAll('nav a').forEach(a => a.addEventListener('click', () => set(false)));
+  document.addEventListener('click', e => { if (!side.contains(e.target)) set(false); });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape') set(false); });
+}
+
 function setupNotify() {
   const btn = $('notify-btn');
   if (!('Notification' in window)) { btn.hidden = true; return; }

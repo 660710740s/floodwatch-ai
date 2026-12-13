@@ -28,6 +28,7 @@
   <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="3"/></symbol>
   <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1" fill="currentColor"/></symbol>
   <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
 </svg>
 
 <div id="loading" role="status">
@@ -44,7 +45,9 @@
     <div class="brand">
       <svg class="logo"><use href="#i-logo"/></svg>
       <div><div class="brand-name">FloodWatch AI</div><div class="brand-sub">ลุ่มน้ำเจ้าพระยา</div></div>
+      <button class="menu-btn" id="menu-btn" aria-label="เปิดเมนู" aria-expanded="false" aria-controls="side-menu"><svg><use href="#i-menu"/></svg></button>
     </div>
+    <div class="side-menu" id="side-menu">
     <nav id="nav">
       <a href="#dashboard" data-page="dashboard"><svg><use href="#i-dash"/></svg><span>ภาพรวม</span></a>
       <a href="#level" data-page="level"><svg><use href="#i-level"/></svg><span>ระดับน้ำ</span></a>
@@ -58,6 +61,7 @@
       <div class="side-label">แหล่งข้อมูล</div>
       <div class="seg src" id="source-seg"><button data-mode="real">ข้อมูลจริง</button><button data-mode="sim">จำลอง</button></div>
       <div id="source-note" class="source-note"></div>
+    </div>
     </div>
   </aside>
 

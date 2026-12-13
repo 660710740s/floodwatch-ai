@@ -90,6 +90,7 @@ function wire() {
   document.querySelectorAll('.station-select').forEach(sel => sel.onchange = () => { current = +sel.value; render(); });
   segment('level-range', () => renderLevel());
   segment('map-when', () => renderMap());
+  segment('acc-h', () => renderAccuracy());
   $('csv-btn').onclick = downloadCSV;
   setupNotify();
   wireReplay();
@@ -129,7 +130,7 @@ function renderLive() {
 
 function render() {
   const page = (location.hash || '#dashboard').slice(1);
-  const valid = ['dashboard', 'level', 'forecast', 'map', 'analysis', 'replay'].includes(page) && (page !== 'replay' || EV) ? page : 'dashboard';
+  const valid = ['dashboard', 'level', 'forecast', 'accuracy', 'map', 'analysis', 'replay'].includes(page) && (page !== 'replay' || EV) ? page : 'dashboard';
   document.querySelectorAll('.page').forEach(p => p.classList.toggle('active', p.id === 'page-' + valid));
   document.querySelectorAll('nav a').forEach(a => a.classList.toggle('active', a.dataset.page === valid));
   $('page-title').textContent = $('page-' + valid).dataset.title;
@@ -140,7 +141,7 @@ function render() {
     sel.value = current;
   });
   if (valid !== 'replay') stopPlay();
-  ({ dashboard: renderDashboard, level: renderLevel, forecast: renderForecast, map: renderMap, analysis: renderAnalysis, replay: renderReplay })[valid]();
+  ({ dashboard: renderDashboard, level: renderLevel, forecast: renderForecast, accuracy: renderAccuracy, map: renderMap, analysis: renderAnalysis, replay: renderReplay })[valid]();
 }
 
 // =================== ตัวช่วย ===================
@@ -398,7 +399,7 @@ function renderForecast() {
       <td class="num">${fmt(f.lo)}–${fmt(f.hi)}</td><td>${badge(M.statusOf(f.value, st.bank))}</td></tr>`; }).join('');
 
   $('fc-metrics').innerHTML = '<tr><th>ล่วงหน้า</th><th class="num">AI</th><th class="num">เท่าเดิม</th><th class="num">AI ดีกว่า</th><th class="num">ใช้ AI</th></tr>' +
-    Object.entries(fc.metrics).map(([h, m]) => `<tr><td>${h} ชม.</td><td class="num">±${fmt(m.mae * 100, 0)} ซม.</td><td class="num">±${fmt(m.naiveMae * 100, 0)} ซม.</td>
+    [6, 24, 48, 72].map(h => [h, fc.metrics[h]]).map(([h, m]) => `<tr><td>${h} ชม.</td><td class="num">±${fmt(m.mae * 100, 0)} ซม.</td><td class="num">±${fmt(m.naiveMae * 100, 0)} ซม.</td>
       <td class="num ${m.mae < m.naiveMae ? '' : 'up-t'}">${m.mae < m.naiveMae ? '✔' : '✖'} ${fmt((1 - m.mae / m.naiveMae) * 100, 0)}%</td><td class="num">${fmt(m.alpha * 100, 0)}%</td></tr>`).join('');
 
   renderHistory(s);
@@ -456,6 +457,94 @@ function renderHistory(s) {
         ${recent.map(e => `<tr><td>${tLabel(new Date(e.i + e.h * HOUR))} <span class="code">(${e.h} ชม.)</span></td><td class="num">${fmt(e.v)}</td><td class="num">${fmt(e.real)}</td><td class="num">${signed(e.v - e.real)}</td></tr>`).join('')}
       </table></div>
     </div>`;
+}
+
+// =================== 3.5) ความแม่นยำ ===================
+const cm = (v, d = 0) => fmt(v * 100, d);
+const skill = m => (1 - m.mae / m.naiveMae) * 100;
+const skillCell = m => { const k = skill(m); return `<td class="num ${k >= 0 ? '' : 'up-t'}">${k >= 0 ? '✔ +' : '✖ '}${fmt(k, 0)}%</td>`; };
+
+function renderAccuracy() {
+  const s = current, st = D.stations[s], fc = FC[s], H = segVal('acc-h'), m = fc.metrics[H];
+  $('acc-intro').textContent = `ทดสอบกับข้อมูลช่วง ${tLabel(D.times[m.testFrom])} ถึง ${tLabel(D.times[Math.min(m.testTo, now())])} (${fmt(m.n, 0)} ครั้งที่ทาย ต่อ 1 ช่วงเวลาล่วงหน้า)`
+    + ' · ข้อมูลช่วงนี้ AI ไม่เคยเห็นตอนเรียน · เทียบกับวิธีพื้นฐานคือเดาว่า "น้ำจะเท่าเดิม"';
+
+  $('acc-stats').innerHTML = [
+    kpi(`คลาดเคลื่อนเฉลี่ย (${H} ชม.)`, `±${cm(m.mae, 1)}<small>ซม.</small>`, `วิธีพื้นฐาน ±${cm(m.naiveMae, 1)} ซม.`),
+    kpi('แม่นในระยะ ±10 ซม.', `${fmt(m.within10 * 100, 0)}<small>%</small>`, `วิธีพื้นฐาน ${fmt(m.naiveWithin10 * 100, 0)}%`),
+    kpi('ดีกว่าวิธีพื้นฐาน', `${skill(m) >= 0 ? '+' : ''}${fmt(skill(m), 0)}<small>%</small>`, skill(m) >= 0 ? 'AI ลดความคลาดเคลื่อนได้' : 'ช่วงนี้วิธีพื้นฐานแม่นกว่า'),
+    kpi('ทายเอียง (Bias)', `${signed(m.bias * 100, 1)}<small>ซม.</small>`, Math.abs(m.bias) < 0.02 ? 'แทบไม่เอียง' : m.bias > 0 ? 'มักทายสูงเกินจริง' : 'มักทายต่ำกว่าจริง'),
+  ].join('');
+
+  // กราฟ 1: MAE ตามระยะเวลาล่วงหน้า
+  const hs = Object.keys(fc.metrics).map(Number).sort((a, b) => a - b);
+  const line = (label, key, color, dash) => ({ label, data: hs.map(h => ({ x: h, y: +(fc.metrics[h][key] * 100).toFixed(1) })),
+    borderColor: color, backgroundColor: color, borderWidth: 2, borderDash: dash, pointRadius: hs.map(h => (h === H ? 5 : 0)), pointHoverRadius: 5 });
+  draw('acc-horizon', {
+    type: 'line',
+    data: { datasets: [line('AI', 'mae', css('--series-1')), line('เดาว่าน้ำเท่าเดิม', 'naiveMae', '#8a96a0', [5, 4])] },
+    options: baseOptions({
+      interaction: { mode: 'nearest', axis: 'x', intersect: false },
+      plugins: { ...baseOptions().plugins, tooltip: { ...baseOptions().plugins.tooltip, callbacks: { title: i => `ทายล่วงหน้า ${i[0].parsed.x} ชม.`, label: c => ` ${c.dataset.label}: ±${fmt(c.parsed.y, 1)} ซม.` } } },
+      scales: {
+        x: { type: 'linear', min: 0, max: 72, ticks: { stepSize: 12, callback: v => v + ' ชม.' }, grid: { display: false }, border: { color: css('--grid') } },
+        y: { ...baseOptions().scales.y, beginAtZero: true, title: { display: true, text: 'คลาดเคลื่อนเฉลี่ย (ซม.)' } },
+      },
+    }),
+  });
+
+  // กราฟ 2: % ที่แม่นในระยะ ±10 ซม.
+  const HB = [1, 6, 12, 24, 48, 72];
+  draw('acc-hit', {
+    type: 'bar',
+    data: {
+      labels: HB.map(h => h + ' ชม.'),
+      datasets: [
+        { label: 'AI', data: HB.map(h => +(fc.metrics[h].within10 * 100).toFixed(0)), backgroundColor: css('--series-1'), borderRadius: 4, barPercentage: 0.8, categoryPercentage: 0.7 },
+        { label: 'เดาว่าน้ำเท่าเดิม', data: HB.map(h => +(fc.metrics[h].naiveWithin10 * 100).toFixed(0)), backgroundColor: '#a9b3ba', borderRadius: 4, barPercentage: 0.8, categoryPercentage: 0.7 },
+      ],
+    },
+    options: baseOptions({
+      plugins: { ...baseOptions().plugins, tooltip: { ...baseOptions().plugins.tooltip, callbacks: { title: i => `ทายล่วงหน้า ${i[0].label}`, label: c => ` ${c.dataset.label}: ${c.parsed.y}% ของครั้งที่ทาย` } } },
+      scales: { ...baseOptions().scales, y: { ...baseOptions().scales.y, min: 0, max: 100, ticks: { callback: v => v + '%' } } },
+    }),
+  });
+
+  // กราฟ 3: ทาย vs จริง ในช่วงทดสอบ
+  const ser = fc.series[H];
+  $('acc-series-title').textContent = `ค่าที่ AI ทายไว้ล่วงหน้า ${H} ชม. เทียบกับระดับน้ำจริง · สถานี${stName(st)}`;
+  draw('acc-series', {
+    type: 'line',
+    data: {
+      labels: ser.map(p => tLabel(D.times[p.t])),
+      datasets: [
+        { label: 'ระดับน้ำจริง', data: ser.map(p => +p.real.toFixed(2)), borderColor: css('--series-1'), backgroundColor: css('--series-1'), borderWidth: 2, pointRadius: 0, pointHoverRadius: 4 },
+        { label: `AI ทายไว้ ${H} ชม.ก่อน`, data: ser.map(p => +p.ai.toFixed(2)), borderColor: css('--series-2'), backgroundColor: css('--series-2'), borderWidth: 1.8, pointRadius: 0, pointHoverRadius: 4 },
+        { label: 'เดาว่าเท่าเดิม', data: ser.map(p => +p.naive.toFixed(2)), borderColor: '#8a96a0', backgroundColor: '#8a96a0', borderWidth: 1.2, borderDash: [4, 4], pointRadius: 0, pointHoverRadius: 4, hidden: false },
+      ],
+    },
+    options: baseOptions({
+      plugins: { ...baseOptions().plugins, tooltip: { ...baseOptions().plugins.tooltip, callbacks: {
+        label: c => ` ${c.dataset.label}: ${fmt(c.parsed.y)} ม.รทก.`,
+        afterBody: it => { const p = ser[it[0].dataIndex]; return `คลาด: AI ${signed((p.ai - p.real) * 100, 0)} ซม. · เท่าเดิม ${signed((p.naive - p.real) * 100, 0)} ซม.`; } } } },
+      scales: { ...baseOptions().scales, y: { ...baseOptions().scales.y, title: { display: true, text: 'ม.รทก.' } } },
+    }),
+  });
+
+  // ตาราง 1: สถานีนี้ ทุกช่วงเวลาล่วงหน้า
+  const head = '<tr><th>ทายล่วงหน้า</th><th class="num">MAE</th><th class="num">RMSE</th><th class="num">Bias</th><th class="num">แม่น ±10 ซม.</th><th class="num">MAE เท่าเดิม</th><th class="num">ดีกว่าวิธีพื้นฐาน</th><th class="num">ใช้ AI</th></tr>';
+  const row = (label, m, hl) => `<tr${hl ? ' style="font-weight:600"' : ''}><td>${label}</td><td class="num">±${cm(m.mae, 1)} ซม.</td><td class="num">${cm(m.rmse, 1)} ซม.</td>
+    <td class="num">${signed(m.bias * 100, 1)} ซม.</td><td class="num">${fmt(m.within10 * 100, 0)}%</td><td class="num">±${cm(m.naiveMae, 1)} ซม.</td>${skillCell(m)}<td class="num">${fmt(m.alpha * 100, 0)}%</td></tr>`;
+  $('acc-t1-title').textContent = `สถานี${stName(st)}: ความแม่นยำทุกช่วงเวลาล่วงหน้า`;
+  $('acc-table-h').innerHTML = head + [1, 3, 6, 12, 24, 36, 48, 60, 72].map(h => row(h + ' ชม.', fc.metrics[h], h === H)).join('');
+
+  // ตาราง 2: ทุกสถานี ที่ช่วงเวลาที่เลือก
+  $('acc-t2-title').textContent = `เทียบทุกสถานี: ทายล่วงหน้า ${H} ชม.`;
+  const all = D.stations.map((x, i) => FC[i].metrics[H]);
+  const avg = k => all.reduce((a, m) => a + m[k], 0) / all.length;
+  const avgM = { mae: avg('mae'), rmse: avg('rmse'), bias: avg('bias'), within10: avg('within10'), naiveMae: avg('naiveMae'), alpha: avg('alpha') };
+  $('acc-table-st').innerHTML = head.replace('ทายล่วงหน้า', 'สถานี') + D.stations.map((x, i) => row(esc(stName(x)), all[i], i === s)).join('')
+    + row('เฉลี่ยทุกสถานี', avgM, false).replace('<tr>', '<tr style="border-top:2px solid var(--border)">');
 }
 
 // =================== 4) แผนที่ ===================

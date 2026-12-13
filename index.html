@@ -26,6 +26,7 @@
   <symbol id="i-replay" viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 2.3-5.7"/><path d="M4 4v4h4"/><path d="M12 8v4l3 2"/></symbol>
   <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 5l12 7-12 7z" fill="currentColor"/></symbol>
   <symbol id="i-pause" viewBox="0 0 24 24"><path d="M8 5v14M16 5v14" stroke-width="3"/></symbol>
+  <symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1" fill="currentColor"/></symbol>
   <symbol id="i-close" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></symbol>
 </svg>
 
@@ -48,6 +49,7 @@
       <a href="#dashboard" data-page="dashboard"><svg><use href="#i-dash"/></svg><span>ภาพรวม</span></a>
       <a href="#level" data-page="level"><svg><use href="#i-level"/></svg><span>ระดับน้ำ</span></a>
       <a href="#forecast" data-page="forecast"><svg><use href="#i-ai"/></svg><span>AI พยากรณ์</span></a>
+      <a href="#accuracy" data-page="accuracy"><svg><use href="#i-target"/></svg><span>ความแม่นยำ</span></a>
       <a href="#map" data-page="map"><svg><use href="#i-map"/></svg><span>แผนที่เสี่ยงภัย</span></a>
       <a href="#analysis" data-page="analysis"><svg><use href="#i-analysis"/></svg><span>วิเคราะห์ปัจจัย</span></a>
       <a href="#replay" data-page="replay" id="nav-replay"><svg><use href="#i-replay"/></svg><span>ย้อนเหตุการณ์</span></a>
@@ -151,6 +153,52 @@
           <p>ใช้ <b>Ridge Regression</b> แยกหนึ่งโมเดลต่อหนึ่งช่วงเวลาล่วงหน้า (1, 3, 6 … 72 ชม.) ทายว่าน้ำจะเปลี่ยนไปกี่เมตรจากระดับปัจจุบัน
           ตัวแปร: ระดับน้ำปัจจุบัน แนวโน้ม 6/24 ชม. ฝนสะสม 24/72 ชม. ฝนพยากรณ์ในช่วงที่ทำนาย น้ำจากสถานีต้นน้ำ น้ำปล่อยจากเขื่อนเจ้าพระยา และรอบน้ำขึ้นลงรายวัน (ผลน้ำทะเลหนุน)</p>
           <p>ให้น้ำหนักข้อมูลล่าสุดมากกว่า (ครึ่งชีวิต 14 วัน) แบ่งข้อมูลตามเวลา เรียน 60% → ปรับจูน 20% → ทดสอบ 20% ช่วงความเชื่อมั่น 95% คำนวณจากความคลาดเคลื่อนในชุดทดสอบ</p>
+        </details>
+      </section>
+
+      <!-- ================= 3.5) ACCURACY ================= -->
+      <section class="page" id="page-accuracy" data-title="ความแม่นยำของการพยากรณ์">
+        <div class="toolbar">
+          <select class="station-select" id="acc-station" aria-label="เลือกสถานี"></select>
+          <div class="seg" id="acc-h">
+            <button data-h="6">ล่วงหน้า 6 ชม.</button><button data-h="24" class="on">24 ชม.</button><button data-h="72">72 ชม.</button>
+          </div>
+        </div>
+        <p class="hint block" id="acc-intro"></p>
+        <div class="kpis" id="acc-stats"></div>
+        <div class="grid g-2">
+          <div class="card">
+            <div class="card-head"><h3>ยิ่งทายไกล ยิ่งคลาดเคลื่อนเท่าไร</h3></div>
+            <p class="hint block">ความคลาดเคลื่อนเฉลี่ย (ซม.) แยกตามระยะเวลาที่ทายล่วงหน้า · เส้นต่ำกว่า = แม่นกว่า</p>
+            <div class="chart"><canvas id="acc-horizon"></canvas></div>
+          </div>
+          <div class="card">
+            <div class="card-head"><h3>คลาดเคลื่อนไม่เกิน 10 ซม. กี่ %</h3></div>
+            <p class="hint block">สัดส่วนครั้งที่ทายได้ใกล้ค่าจริงในระยะ ±10 ซม. · แท่งสูงกว่า = ดีกว่า</p>
+            <div class="chart"><canvas id="acc-hit"></canvas></div>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3 id="acc-series-title"></h3><span class="hint">ช่วงทดสอบที่ AI ไม่เคยเห็นตอนเรียน</span></div>
+          <div class="chart tall"><canvas id="acc-series"></canvas></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3 id="acc-t1-title"></h3></div>
+          <div class="tbl"><table id="acc-table-h"></table></div>
+        </div>
+        <div class="card">
+          <div class="card-head"><h3 id="acc-t2-title"></h3></div>
+          <div class="tbl"><table id="acc-table-st"></table></div>
+        </div>
+        <details class="card method" open><summary>ตัวชี้วัดแต่ละตัวหมายถึงอะไร</summary>
+          <ul class="insights">
+            <li><b>MAE (คลาดเคลื่อนเฉลี่ย)</b>: โดยเฉลี่ยทายห่างจากค่าจริงกี่ ซม. ยิ่งน้อยยิ่งดี</li>
+            <li><b>RMSE</b>: คล้าย MAE แต่ลงโทษครั้งที่ทายพลาดมาก ๆ หนักกว่า ถ้าสูงกว่า MAE มาก แปลว่ามีบางครั้งพลาดแรง</li>
+            <li><b>Bias (ทายเอียง)</b>: บวก = ทายสูงเกินจริงเป็นนิสัย, ลบ = ทายต่ำเกินจริง ยิ่งใกล้ 0 ยิ่งดี</li>
+            <li><b>แม่น ±10 ซม.</b>: กี่เปอร์เซ็นต์ของการทายที่คลาดไม่เกิน 10 ซม.</li>
+            <li><b>ดีกว่าวิธีพื้นฐาน</b> (Skill score): AI ลดความคลาดเคลื่อนได้กี่ % เมื่อเทียบกับการเดาว่า "น้ำจะเท่าเดิม" ค่าบวก = AI ดีกว่า, ลบ = AI แย่กว่า</li>
+            <li>วัดจากชุดทดสอบ = ข้อมูล 20% ล่าสุดที่ AI ไม่เคยใช้เรียนหรือปรับจูน</li>
+          </ul>
         </details>
       </section>
 

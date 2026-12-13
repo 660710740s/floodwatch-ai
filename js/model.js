@@ -226,14 +226,14 @@
     H = H || 72; opts = opts || {};
     const ok = d.valid ? d.valid[s] : null;   // ข้ามชั่วโมงที่ไม่มีค่าวัดจริง (ค่าที่เติมเอง)
     const start = 72, models = [];
-    const evalH = [6, 24, 48, 72];
-    const metrics = {};
+    const SERIES_H = [6, 24, 72];      // เก็บค่าที่ทาย-ค่าจริงรายชั่วโมงไว้วาดกราฟ
+    const metrics = {}, series = {};
     const HS = [1]; for (let h = 3; h <= H; h += 3) HS.push(h);   // 1, 3, 6, ... 72 ชม.
     for (const h of HS) {
-      const X = [], y = [];
+      const X = [], y = [], ts = [];
       for (let t = start; t + h < d.N; t++) {
         if (ok && (!ok[t] || !ok[t + h])) continue;
-        X.push(featureRow(d, s, t, h)); y.push(d.level[s][t + h] - d.level[s][t]);
+        X.push(featureRow(d, s, t, h)); y.push(d.level[s][t + h] - d.level[s][t]); ts.push(t);
       }
       if (opts.light) {
         const m = ridgeFit(X, y, 1, recency(X.length));
@@ -265,11 +265,25 @@
       const rmse = Math.sqrt(mean(errs.map(e => e * e)));
       // (ค) โมเดลใช้งานจริง: เรียนจากข้อมูลทั้งหมด และเลือกน้ำหนัก AI จากผลช่วงล่าสุด
       const alphaNow = pickAlpha(pTest, c2);
-      if (evalH.includes(h)) metrics[h] = { mae, rmse, naiveMae: mean(naive), alpha: alphaNow };
+      metrics[h] = {
+        n: errs.length, mae, rmse, alpha: alphaNow,
+        naiveMae: mean(naive), naiveRmse: Math.sqrt(mean(naive.map(v => v * v))),
+        bias: mean(errs),                                            // + = ทายสูงเกิน, − = ทายต่ำไป
+        within10: errs.filter(e => Math.abs(e) <= 0.10).length / errs.length,  // สัดส่วนที่คลาดไม่เกิน 10 ซม.
+        naiveWithin10: naive.filter(v => v <= 0.10).length / naive.length,
+        testFrom: ts[c2], testTo: ts[ts.length - 1] + h,
+      };
+      if (SERIES_H.includes(h)) {
+        // เวลาเป้าหมาย, ค่าจริง, ค่าที่ AI ทาย (ทายไว้ h ชม.ก่อน), ค่าถ้าเดาว่าเท่าเดิม
+        series[h] = pTest.map((p, i) => {
+          const t = ts[c2 + i], base = d.level[s][t];
+          return { t: t + h, real: base + y[c2 + i], ai: base + alpha * p, naive: base };
+        });
+      }
       const m = ridgeFit(X, y, 1, recency(X.length));
       models.push({ h, m, rmse, alpha: alphaNow });
     }
-    const fc = { models, metrics };
+    const fc = { models, metrics, series };
     fc.forecast = forecastAt(d, s, fc, d.N - 1);
     return fc;
   }
